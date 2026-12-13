@@ -26,7 +26,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val networkExecutor = Executors.newSingleThreadExecutor()
 
     companion object {
-        private const val WORKER_URL = "https://ts-jarvis-api.thamaraiselvansss92.workers.dev"
+        private const val WORKER_URL = "https://ts-jarvis-api.thamaraiselvansss92.workers.dev/chat"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
