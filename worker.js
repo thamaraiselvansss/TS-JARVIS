@@ -1,3 +1,8 @@
+const MODEL = "@cf/google/gemma-4-26b-a4b-it";
+
+const SYSTEM_PROMPT =
+  "You are TS JARVIS, a helpful and friendly AI assistant. Reply in the language the user uses, including Tamil or English. Be clear, accurate, and concise. Do not claim to perform actions you cannot perform.";
+
 export default {
   async fetch(request, env) {
     const corsHeaders = {
@@ -15,17 +20,25 @@ export default {
 
     if (request.method === "GET") {
       return json({
+        success: true,
         status: "online",
         assistant: "TS JARVIS",
-        service: "Cloudflare Workers AI"
+        model: MODEL
       });
     }
 
     if (request.method !== "POST") {
-      return json({ error: "Method not allowed" }, 405);
+      return json({ success: false, error: "Method not allowed" }, 405);
     }
 
     try {
+      if (!env.AI || typeof env.AI.run !== "function") {
+        return json({
+          success: false,
+          error: "Cloudflare AI binding is missing. Check the Worker AI binding named AI."
+        }, 503);
+      }
+
       const body = await request.json();
       const incoming = Array.isArray(body.messages)
         ? body.messages
@@ -35,45 +48,59 @@ export default {
         .filter((item) =>
           item &&
           ["user", "assistant"].includes(item.role) &&
-          typeof item.content === "string"
+          typeof item.content === "string" &&
+          item.content.trim()
         )
         .slice(-10)
         .map((item) => ({
           role: item.role,
-          content: item.content.slice(0, 4000)
+          content: item.content.trim().slice(0, 4000)
         }));
 
       if (!messages.length || !messages.some((item) => item.role === "user")) {
-        return json({ error: "Please send a message." }, 400);
+        return json({ success: false, error: "Please send a message." }, 400);
       }
 
-      const result = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", {
+      const result = await env.AI.run(MODEL, {
         messages: [
-          {
-            role: "system",
-            content: "You are TS JARVIS, a helpful and friendly AI assistant. Reply in the language the user uses, including Tamil or English. Be clear, accurate, and concise. Do not claim to perform actions you cannot perform."
-          },
+          { role: "system", content: SYSTEM_PROMPT },
           ...messages
         ],
-        max_tokens: 700
+        max_completion_tokens: 700,
+        chat_template_kwargs: { enable_thinking: false }
       });
 
-      const reply = result?.response;
+      const reply =
+        result?.choices?.[0]?.message?.content ??
+        result?.response ??
+        result?.output_text ??
+        "";
+
       if (typeof reply !== "string" || !reply.trim()) {
-        return json({ error: "The AI service returned an empty response." }, 502);
+        return json({
+          success: false,
+          error: "The AI service returned an empty response.",
+          diagnostic: {
+            model: MODEL,
+            resultKeys: result && typeof result === "object"
+              ? Object.keys(result)
+              : []
+          }
+        }, 502);
       }
 
       return json({
         success: true,
         assistant: "TS JARVIS",
-        reply
+        reply: reply.trim(),
+        message: reply.trim()
       });
     } catch (error) {
       return json({
         success: false,
         error: "JARVIS could not complete the AI request.",
         details: String(error?.message || error)
-      }, 500);
+      }, 502);
     }
   }
 };
