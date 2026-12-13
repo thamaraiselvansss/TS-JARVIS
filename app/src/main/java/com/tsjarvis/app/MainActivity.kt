@@ -12,13 +12,22 @@ import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var output: TextView
     private var tts: TextToSpeech? = null
+    private val networkExecutor = Executors.newSingleThreadExecutor()
+
+    companion object {
+        private const val WORKER_URL = "https://ts-jarvis-api.thamaraiselvansss92.workers.dev"
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -77,8 +86,42 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 11 && resultCode == RESULT_OK) {
-            val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
-            reply(answer(spoken))
+            val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty().trim()
+            if (spoken.isNotEmpty()) askJarvis(spoken)
+        }
+    }
+
+    private fun askJarvis(message: String) {
+        output.text = "JARVIS யோசிக்கிறது..."
+        networkExecutor.execute {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL(WORKER_URL).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 15000
+                    readTimeout = 30000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setRequestProperty("Accept", "application/json")
+                }
+                val payload = JSONObject().put("message", message).toString()
+                connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                val status = connection.responseCode
+                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                val responseText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                val json = JSONObject(responseText)
+                if (status !in 200..299) {
+                    throw Exception(json.optString("error", "Server error ($status)"))
+                }
+                val answer = json.optString("reply").trim()
+                if (answer.isEmpty()) throw Exception("AI பதில் கிடைக்கவில்லை")
+                runOnUiThread { reply(answer) }
+            } catch (error: Exception) {
+                val messageToShow = "JARVIS இணைப்பு சிக்கல்: ${error.message ?: "மீண்டும் முயற்சிக்கவும்"}"
+                runOnUiThread { reply(messageToShow) }
+            } finally {
+                connection?.disconnect()
+            }
         }
     }
 
@@ -105,6 +148,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onDestroy() {
         tts?.stop()
         tts?.shutdown()
+        networkExecutor.shutdownNow()
         super.onDestroy()
     }
 }
