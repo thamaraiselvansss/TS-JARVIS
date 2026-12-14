@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -27,6 +28,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     companion object {
         private const val WORKER_URL = "https://ts-jarvis-api.thamaraiselvansss92.workers.dev/chat"
+        private const val REQUEST_WAKE_AUDIO = 21
+        private const val REQUEST_WAKE_NOTIFICATION = 22
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,10 +58,78 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             text = "பேச தொடங்கு"
             setOnClickListener { listen() }
         }
+        val enableHandsFree = Button(this).apply {
+            text = "Enable hands-free mode"
+            setOnClickListener { requestWakePermissionsAndStart() }
+        }
+        val stopHandsFree = Button(this).apply {
+            text = "Stop hands-free mode"
+            setOnClickListener {
+                stopService(Intent(this@MainActivity, WakeWordService::class.java))
+                reply("Hands-free mode நிறுத்தப்பட்டது.")
+            }
+        }
         layout.addView(title)
         layout.addView(output)
         layout.addView(speak)
+        layout.addView(enableHandsFree)
+        layout.addView(stopHandsFree)
         setContentView(layout)
+    }
+
+    private fun requestWakePermissionsAndStart() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_WAKE_AUDIO)
+            return
+        }
+        requestNotificationPermissionOrStart()
+    }
+
+    private fun requestNotificationPermissionOrStart() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_WAKE_NOTIFICATION)
+            return
+        }
+        startWakeWordService()
+    }
+
+    @Deprecated("Legacy permission callback")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        when (requestCode) {
+            REQUEST_WAKE_AUDIO -> {
+                if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                    requestNotificationPermissionOrStart()
+                } else {
+                    reply("Hands-free mode-க்கு microphone permission தேவை.")
+                }
+            }
+            REQUEST_WAKE_NOTIFICATION -> {
+                // Android permits a foreground service without notification permission,
+                // although its notification may not appear in the notification drawer.
+                startWakeWordService()
+            }
+        }
+    }
+
+    private fun startWakeWordService() {
+        val serviceIntent = Intent(this, WakeWordService::class.java).setAction(WakeWordService.ACTION_START)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(serviceIntent)
+            } else {
+                startService(serviceIntent)
+            }
+            reply("Hands-free mode தொடங்குகிறது. திரையை lock செய்த பிறகும் Hello JARVIS என்று சொல்லிப் பாருங்கள்.")
+        } catch (_: Exception) {
+            reply("Hands-free mode தொடங்க முடியவில்லை. App-ஐ திறந்த நிலையில் மீண்டும் முயற்சிக்கவும்.")
+        }
     }
 
     private fun listen() {
