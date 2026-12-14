@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feature/background-wake-word
+      - test/wake-word-service-fix
   workflow_dispatch:
 
 permissions:
