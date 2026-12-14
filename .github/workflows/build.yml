@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - feature/lock-screen-wake-word
   workflow_dispatch:
 
 permissions:
@@ -35,6 +36,7 @@ jobs:
           test -f app/build.gradle.kts
           test -f app/src/main/AndroidManifest.xml
           test -f app/src/main/java/com/tsjarvis/app/MainActivity.kt
+          test -f app/src/main/java/com/tsjarvis/app/WakeWordService.kt
 
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace
