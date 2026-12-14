@@ -77,7 +77,7 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             startForeground(NOTIFICATION_ID, notification)
         }
         startListeningCycle()
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun createNotificationChannel() {
@@ -286,7 +286,12 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         mainHandler.removeCallbacksAndMessages(null)
         resetRecognizer()
         textToSpeech?.stop()
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
         stopSelf()
     }
 
