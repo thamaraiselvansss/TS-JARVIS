@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - feature/background-wake-word
   workflow_dispatch:
 
 permissions:
