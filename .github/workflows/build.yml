@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feature/background-wake-word
+      - test/parallel-install-package
   workflow_dispatch:
 
 permissions:
