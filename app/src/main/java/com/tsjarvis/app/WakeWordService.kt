@@ -41,7 +41,10 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     private var listening = false
     private var waitingForCommand = false
     private var destroyed = false
-    private var afterSpeech: (() -> Unit)? = null
+    private val speechCallbacks = HashMap<String, () -> Unit>()
+    private val speechWatchdogs = HashMap<String, Runnable>()
+    private var recoveryScheduled = false
+    private var utteranceSequence = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -133,7 +136,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
 
                 override fun onEndOfSpeech() {
-                    listening = false
+                    // Recognition is still processing; wait for onResults or onError.
                 }
 
                 override fun onError(error: Int) {
@@ -157,7 +160,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun startListening() {
-        if (destroyed || listening || !ttsReady) return
+        if (destroyed || listening || !ttsReady || recoveryScheduled) return
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             stopSelf()
             return
@@ -222,12 +225,14 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun recoverRecognition() {
-        if (destroyed) return
+        if (destroyed || recoveryScheduled) return
+        recoveryScheduled = true
         listening = false
         speechRecognizer?.cancel()
         speechRecognizer?.destroy()
         speechRecognizer = null
         mainHandler.postDelayed({
+            recoveryScheduled = false
             if (!destroyed) {
                 createSpeechRecognizer()
                 if (ttsReady && speechRecognizer != null) startListening()
@@ -270,37 +275,60 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
 
     private fun speak(message: String, onDone: (() -> Unit)? = null) {
         if (destroyed) return
-        if (!ttsReady || tts == null) {
-            afterSpeech = onDone
-            return
-        }
-        afterSpeech = onDone
-        val result = tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "tsjarvis-${System.currentTimeMillis()}")
+        val engine = tts
+        if (!ttsReady || engine == null) return
+
+        val utteranceId = "tsjarvis-${++utteranceSequence}"
+        if (onDone != null) speechCallbacks[utteranceId] = onDone
+
+        val watchdog = Runnable { finishSpeech(utteranceId) }
+        speechWatchdogs[utteranceId] = watchdog
+        mainHandler.postDelayed(watchdog, 25000)
+
+        val result = engine.speak(message, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
         if (result == TextToSpeech.ERROR) {
-            val callback = afterSpeech
-            afterSpeech = null
-            mainHandler.postDelayed({ callback?.invoke() }, 500)
+            mainHandler.post { finishSpeech(utteranceId) }
         }
+    }
+
+    private fun finishSpeech(utteranceId: String?) {
+        if (utteranceId == null) return
+        speechWatchdogs.remove(utteranceId)?.let { mainHandler.removeCallbacks(it) }
+        val callback = speechCallbacks.remove(utteranceId)
+        if (!destroyed) callback?.invoke()
     }
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             ttsReady = true
-            tts?.language = Locale("ta", "IN")
+            val languageResult = tts?.setLanguage(Locale("ta", "IN")) ?: TextToSpeech.ERROR
+            if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
+                languageResult == TextToSpeech.LANG_NOT_SUPPORTED ||
+                languageResult == TextToSpeech.ERROR
+            ) {
+                // Keep the service alive; the device may still have a usable default voice.
+                tts?.setLanguage(Locale.getDefault())
+            }
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) = Unit
 
                 override fun onDone(utteranceId: String?) {
-                    val callback = afterSpeech
-                    afterSpeech = null
-                    mainHandler.post { callback?.invoke() }
+                    mainHandler.post { finishSpeech(utteranceId) }
                 }
 
-                @Deprecated("Deprecated by Android")
                 override fun onError(utteranceId: String?) {
-                    val callback = afterSpeech
-                    afterSpeech = null
-                    mainHandler.post { callback?.invoke() }
+                    mainHandler.post { finishSpeech(utteranceId) }
+                }
+
+                override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                    mainHandler.post {
+                        if (interrupted) {
+                            speechWatchdogs.remove(utteranceId)?.let { mainHandler.removeCallbacks(it) }
+                            speechCallbacks.remove(utteranceId)
+                        } else {
+                            finishSpeech(utteranceId)
+                        }
+                    }
                 }
             })
             if (speechRecognizer != null) {
@@ -318,6 +346,8 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     override fun onDestroy() {
         destroyed = true
         mainHandler.removeCallbacksAndMessages(null)
+        speechWatchdogs.clear()
+        speechCallbacks.clear()
         speechRecognizer?.cancel()
         speechRecognizer?.destroy()
         speechRecognizer = null
