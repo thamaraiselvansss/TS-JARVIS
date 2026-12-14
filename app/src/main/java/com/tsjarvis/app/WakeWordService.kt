@@ -117,7 +117,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
 
     private fun createSpeechRecognizer() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            speak("இந்த சாதனத்தில் குரல் அறிதல் சேவை கிடைக்கவில்லை.") { stopSelf() }
+            stopSelf()
             return
         }
 
@@ -153,11 +153,6 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
                 override fun onPartialResults(partialResults: Bundle?) = Unit
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
             })
-        }
-        if (ttsReady) {
-            speak("ஹேண்ட்ஸ் ஃப்ரீ மோடு செயல்படுகிறது. Hello JARVIS என்று சொல்லுங்கள்.") {
-                startListening()
-            }
         }
     }
 
@@ -312,7 +307,11 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
                 speak("ஹேண்ட்ஸ் ஃப்ரீ மோடு செயல்படுகிறது. Hello JARVIS என்று சொல்லுங்கள்.") {
                     startListening()
                 }
+            } else {
+                stopSelf()
             }
+        } else {
+            stopSelf()
         }
     }
 
@@ -326,7 +325,8 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         tts?.shutdown()
         tts = null
         networkExecutor.shutdownNow()
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        @Suppress("DEPRECATION")
+        stopForeground(true)
         super.onDestroy()
     }
 }
