@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -44,6 +45,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     private val speechCallbacks = HashMap<String, () -> Unit>()
     private val speechWatchdogs = HashMap<String, Runnable>()
     private var recoveryScheduled = false
+    private var cpuWakeLock: PowerManager.WakeLock? = null
     private var utteranceSequence = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -71,9 +73,22 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
             startForeground(NOTIFICATION_ID, notification)
         }
 
+        acquireCpuWakeLock()
         if (speechRecognizer == null) createSpeechRecognizer()
         if (tts == null) tts = TextToSpeech(this, this)
         return START_NOT_STICKY
+    }
+
+    private fun acquireCpuWakeLock() {
+        if (cpuWakeLock?.isHeld == true) return
+        val powerManager = getSystemService(POWER_SERVICE) as PowerManager
+        cpuWakeLock = powerManager.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK,
+            "TSJARVIS:WakeWordService"
+        ).apply {
+            setReferenceCounted(false)
+            acquire()
+        }
     }
 
     private fun createNotificationChannel() {
@@ -355,6 +370,10 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         tts?.shutdown()
         tts = null
         networkExecutor.shutdownNow()
+        cpuWakeLock?.let { lock ->
+            if (lock.isHeld) lock.release()
+        }
+        cpuWakeLock = null
         @Suppress("DEPRECATION")
         stopForeground(true)
         super.onDestroy()
