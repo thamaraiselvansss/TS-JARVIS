@@ -40,6 +40,8 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var listening = false
+    private var recognitionRequestPending = false
+    private var recognitionWatchdog: Runnable? = null
     private var waitingForCommand = false
     private var destroyed = false
     private val speechCallbacks = HashMap<String, () -> Unit>()
@@ -104,7 +106,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(status: String = "Say “Hello JARVIS” or “JARVIS” to wake your assistant."): Notification {
         val openApp = PendingIntent.getActivity(
             this,
             1,
@@ -126,11 +128,35 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         return builder
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("TS JARVIS is listening")
-            .setContentText("Say “Hello JARVIS” to wake your assistant.")
+            .setContentText(status)
             .setContentIntent(openApp)
             .setOngoing(true)
             .addAction(android.R.drawable.ic_media_pause, "Stop", stopService)
             .build()
+    }
+
+    private fun updateStatus(status: String) {
+        if (destroyed) return
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.notify(NOTIFICATION_ID, buildNotification(status))
+    }
+
+    private fun recognitionErrorName(error: Int): String = when (error) {
+        SpeechRecognizer.ERROR_AUDIO -> "audio"
+        SpeechRecognizer.ERROR_CLIENT -> "client"
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "permission"
+        SpeechRecognizer.ERROR_NETWORK -> "network"
+        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "network timeout"
+        SpeechRecognizer.ERROR_NO_MATCH -> "no speech match"
+        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "recognizer busy"
+        SpeechRecognizer.ERROR_SERVER -> "speech server"
+        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "speech timeout"
+        else -> "error " + error
+    }
+
+    private fun clearRecognitionWatchdog() {
+        recognitionWatchdog?.let { mainHandler.removeCallbacks(it) }
+        recognitionWatchdog = null
     }
 
     private fun createSpeechRecognizer() {
@@ -143,29 +169,48 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
             setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
+                    recognitionRequestPending = false
                     listening = true
+                    updateStatus("Microphone ready. Say “Hello JARVIS” or “JARVIS”.")
                 }
 
-                override fun onBeginningOfSpeech() = Unit
+                override fun onBeginningOfSpeech() {
+                    updateStatus("Voice detected. Processing your speech…")
+                }
                 override fun onRmsChanged(rmsdB: Float) = Unit
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
 
                 override fun onEndOfSpeech() {
-                    // Recognition is still processing; wait for onResults or onError.
+                    updateStatus("Speech received. Recognizing…")
                 }
 
                 override fun onError(error: Int) {
                     listening = false
+                    recognitionRequestPending = false
+                    clearRecognitionWatchdog()
+                    updateStatus("Speech " + recognitionErrorName(error) + ". Restarting microphone…")
                     if (!destroyed) recoverRecognition()
                 }
 
                 override fun onResults(results: Bundle?) {
                     listening = false
-                    val spoken = results
+                    recognitionRequestPending = false
+                    clearRecognitionWatchdog()
+                    val matches = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
                         .orEmpty()
-                    handleRecognizedSpeech(spoken)
+                    updateStatus("Speech processed. Checking wake phrase…")
+                    if (waitingForCommand) {
+                        handleRecognizedSpeech(matches.firstOrNull().orEmpty())
+                    } else {
+                        val wakeMatch = matches.firstOrNull { isWakePhrase(it) }
+                        if (wakeMatch != null) {
+                            handleRecognizedSpeech(wakeMatch)
+                        } else {
+                            updateStatus("Didn't detect “JARVIS”. Try saying “JARVIS” clearly.")
+                            mainHandler.postDelayed({ startListening() }, 700)
+                        }
+                    }
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) = Unit
@@ -175,7 +220,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun startListening() {
-        if (destroyed || listening || !ttsReady || recoveryScheduled) return
+        if (destroyed || listening || recognitionRequestPending || !ttsReady || recoveryScheduled) return
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             stopSelf()
             return
@@ -192,10 +237,25 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Hello JARVIS")
         }
         try {
-            listening = true
+            listening = false
+            recognitionRequestPending = true
+            updateStatus("Starting microphone…")
             recognizer.startListening(intent)
+            val watchdog = Runnable {
+                if (!destroyed && (recognitionRequestPending || listening)) {
+                    listening = false
+                    recognitionRequestPending = false
+                    updateStatus("Microphone timed out. Restarting speech recognition…")
+                    recoverRecognition()
+                }
+            }
+            recognitionWatchdog = watchdog
+            mainHandler.postDelayed(watchdog, 20000)
         } catch (_: Exception) {
             listening = false
+            recognitionRequestPending = false
+            clearRecognitionWatchdog()
+            updateStatus("Could not start microphone. Retrying…")
             recoverRecognition()
         }
     }
@@ -243,6 +303,8 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         if (destroyed || recoveryScheduled) return
         recoveryScheduled = true
         listening = false
+        recognitionRequestPending = false
+        clearRecognitionWatchdog()
         speechRecognizer?.cancel()
         speechRecognizer?.destroy()
         speechRecognizer = null
@@ -256,6 +318,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun askJarvis(message: String) {
+        updateStatus("Command received. Connecting to JARVIS AI…")
         networkExecutor.execute {
             var connection: HttpURLConnection? = null
             try {
@@ -278,7 +341,10 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
                 }
                 val answer = json.optString("reply").trim()
                 if (answer.isEmpty()) throw Exception("AI பதில் கிடைக்கவில்லை")
-                mainHandler.post { speak(answer) { startListening() } }
+                mainHandler.post {
+                    updateStatus("AI response received. JARVIS is speaking…")
+                    speak(answer) { startListening() }
+                }
             } catch (error: Exception) {
                 val messageToSpeak = "JARVIS இணைப்பு சிக்கல்: ${error.message ?: "மீண்டும் முயற்சிக்கவும்"}"
                 mainHandler.post { speak(messageToSpeak) { startListening() } }
@@ -293,6 +359,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         val engine = tts
         if (!ttsReady || engine == null) return
 
+        updateStatus("JARVIS is speaking…")
         val utteranceId = "tsjarvis-${++utteranceSequence}"
         if (onDone != null) speechCallbacks[utteranceId] = onDone
 
@@ -361,6 +428,8 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     override fun onDestroy() {
         destroyed = true
         mainHandler.removeCallbacksAndMessages(null)
+        recognitionWatchdog = null
+        recognitionRequestPending = false
         speechWatchdogs.clear()
         speechCallbacks.clear()
         speechRecognizer?.cancel()
