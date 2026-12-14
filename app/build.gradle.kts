@@ -8,13 +8,13 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        // Separate package so the hands-free test build can be installed
-        // alongside the existing TS JARVIS app without replacing it.
-        applicationId = "com.tsjarvis.app.handsfree"
+        // Temporary parallel-install identity so this test build cannot replace
+        // or conflict with the user's currently installed TS JARVIS app.
+        applicationId = "com.tsjarvis.app.handsfree.test"
         minSdk = 23
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1-handsfree"
+        versionCode = 2
+        versionName = "0.2-handsfree-test"
     }
 
     compileOptions {
