@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -27,6 +28,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     companion object {
         private const val WORKER_URL = "https://ts-jarvis-api.thamaraiselvansss92.workers.dev/chat"
+        private const val REQUEST_AUDIO_FOR_WAKE = 12
+        private const val REQUEST_NOTIFICATIONS = 13
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,10 +58,76 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             text = "பேச தொடங்கு"
             setOnClickListener { listen() }
         }
+        val startWake = Button(this).apply {
+            text = "Lock Screen Listening – Start"
+            setOnClickListener { startWakeWordMode() }
+        }
+        val stopWake = Button(this).apply {
+            text = "Stop Background Listening"
+            setOnClickListener { stopWakeWordMode() }
+        }
+        val help = TextView(this).apply {
+            text = "Start செய்த பிறகு notification இருக்கும். Phone lock ஆனாலும் “Hello JARVIS” என்று அழைக்கலாம்."
+            textSize = 14f
+            setTextColor(0xFFB8C7D9.toInt())
+            gravity = Gravity.CENTER
+            setPadding(0, 18, 0, 12)
+        }
         layout.addView(title)
         layout.addView(output)
         layout.addView(speak)
+        layout.addView(startWake)
+        layout.addView(stopWake)
+        layout.addView(help)
         setContentView(layout)
+    }
+
+    private fun startWakeWordMode() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_AUDIO_FOR_WAKE)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+            return
+        }
+        launchWakeWordService()
+    }
+
+    private fun launchWakeWordService() {
+        val serviceIntent = Intent(this, WakeWordService::class.java).setAction(WakeWordService.ACTION_START)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
+            else startService(serviceIntent)
+            output.text = "JARVIS background listening தொடங்கியது. “Hello JARVIS” என்று சொல்லுங்கள்."
+        } catch (error: Exception) {
+            output.text = "Background listening தொடங்க முடியவில்லை: ${error.message}"
+        }
+    }
+
+    private fun stopWakeWordMode() {
+        startService(Intent(this, WakeWordService::class.java).setAction(WakeWordService.ACTION_STOP))
+        output.text = "Background listening நிறுத்தப்பட்டது."
+    }
+
+    @Deprecated("Legacy permission callback")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_AUDIO_FOR_WAKE) {
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                startWakeWordMode()
+            } else {
+                output.text = "JARVIS கேட்க Microphone permission தேவை."
+            }
+        } else if (requestCode == REQUEST_NOTIFICATIONS) {
+            // Android can run a foreground service even when notification permission is denied.
+            // Start it either way; the system may show its foreground-service notice in Task Manager.
+            launchWakeWordService()
+        } else if (requestCode == 10 && grantResults.isNotEmpty() &&
+            grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            listen()
+        }
     }
 
     private fun listen() {
@@ -110,9 +179,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 val stream = if (status in 200..299) connection.inputStream else connection.errorStream
                 val responseText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
                 val json = JSONObject(responseText)
-                if (status !in 200..299) {
-                    throw Exception(json.optString("error", "Server error ($status)"))
-                }
+                if (status !in 200..299) throw Exception(json.optString("error", "Server error ($status)"))
                 val answer = json.optString("reply").trim()
                 if (answer.isEmpty()) throw Exception("AI பதில் கிடைக்கவில்லை")
                 runOnUiThread { reply(answer) }
