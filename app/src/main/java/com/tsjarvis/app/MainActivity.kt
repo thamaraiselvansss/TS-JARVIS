@@ -72,7 +72,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ta-IN")
             putExtra(RecognizerIntent.EXTRA_PROMPT, "JARVIS கேட்கிறது")
         }
         try {
@@ -138,11 +137,24 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun reply(message: String) {
         output.text = message
-        tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "tsjarvis")
+        val replyLocale = if (Regex("[\\u0B80-\\u0BFF]").containsMatchIn(message)) {
+            Locale("ta", "IN")
+        } else {
+            Locale("en", "IN")
+        }
+        tts?.let { engine ->
+            val languageStatus = engine.setLanguage(replyLocale)
+            if (languageStatus == TextToSpeech.LANG_MISSING_DATA ||
+                languageStatus == TextToSpeech.LANG_NOT_SUPPORTED
+            ) {
+                engine.setLanguage(Locale.getDefault())
+            }
+            engine.speak(message, TextToSpeech.QUEUE_FLUSH, null, "tsjarvis")
+        }
     }
 
     override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) tts?.language = Locale("ta", "IN")
+        if (status == TextToSpeech.SUCCESS) tts?.language = Locale.getDefault()
     }
 
     override fun onDestroy() {
