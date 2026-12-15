@@ -1,7 +1,7 @@
 const MODEL = "@cf/google/gemma-4-26b-a4b-it";
 
 const SYSTEM_PROMPT =
-  "You are TS JARVIS, a helpful and friendly AI assistant. Reply in the language the user uses, including Tamil or English. Be clear, accurate, and concise. Do not claim to perform actions you cannot perform.";
+  "You are TS JARVIS, a helpful and friendly AI assistant. Follow the language instruction in the next system message exactly. Output only one language. Never provide a translation, bilingual version, duplicate explanation, or second-language summary unless the user explicitly asks for translation. Be clear, accurate, and concise. Do not claim to perform actions you cannot perform.";
 
 export default {
   async fetch(request, env) {
@@ -61,9 +61,16 @@ export default {
         return json({ success: false, error: "Please send a message." }, 400);
       }
 
+      const latestUserMessage = [...messages].reverse().find((item) => item.role === "user")?.content || "";
+      const hasTamilScript = /[\\u0B80-\\u0BFF]/.test(latestUserMessage);
+      const languageInstruction = hasTamilScript
+        ? "LANGUAGE: Tamil only. Reply entirely in natural Tamil script. Keep unavoidable names, technical terms, and code as-is, but do not add English translations or repeat the answer in English."
+        : "LANGUAGE: English only. Reply entirely in English. Do not add Tamil translations or repeat the answer in Tamil.";
+
       const result = await env.AI.run(MODEL, {
         messages: [
           { role: "system", content: SYSTEM_PROMPT },
+          { role: "system", content: languageInstruction },
           ...messages
         ],
         max_completion_tokens: 700,
