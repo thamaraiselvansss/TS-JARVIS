@@ -6,6 +6,7 @@ on:
       - main
       - feature/background-wake-word
       - fix/lock-screen-wakelock
+      - fix/bilingual-language-routing
   workflow_dispatch:
 
 permissions:
