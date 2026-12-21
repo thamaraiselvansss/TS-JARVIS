@@ -13,8 +13,8 @@ android {
         applicationId = "com.tsjarvis.app.handsfree.test"
         minSdk = 23
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2-handsfree-test"
+        versionCode = 3
+        versionName = "0.3-bilingual-test"
     }
 
     compileOptions {
