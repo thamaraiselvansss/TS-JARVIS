@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -143,7 +144,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ta-IN")
+            if (Build.VERSION.SDK_INT >= 34) {
+                putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+                putStringArrayListExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
+                    arrayListOf("en-IN", "ta-IN")
+                )
+            } else {
+                val preferredTag = if (Locale.getDefault().language == "ta") "ta-IN" else "en-IN"
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, preferredTag)
+            }
             putExtra(RecognizerIntent.EXTRA_PROMPT, "JARVIS கேட்கிறது")
         }
         try {
@@ -209,11 +219,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun reply(message: String) {
         output.text = message
-        tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "tsjarvis")
+        tts?.let { engine ->
+            val replyLocale = if (containsTamilScript(message)) Locale("ta", "IN") else Locale("en", "IN")
+            val languageStatus = engine.setLanguage(replyLocale)
+            if (languageStatus < TextToSpeech.LANG_AVAILABLE) {
+                val fallback = if (replyLocale.language == "en") Locale.US else Locale.getDefault()
+                engine.setLanguage(fallback)
+            }
+            engine.speak(message, TextToSpeech.QUEUE_FLUSH, null, "tsjarvis")
+        }
     }
 
+    private fun containsTamilScript(text: String): Boolean =
+        Regex("[\\u0B80-\\u0BFF]").containsMatchIn(text)
+
     override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) tts?.language = Locale("ta", "IN")
+        if (status == TextToSpeech.SUCCESS) tts?.language = Locale.getDefault()
     }
 
     override fun onDestroy() {
