@@ -231,7 +231,16 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ta-IN")
+            if (Build.VERSION.SDK_INT >= 34) {
+                putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+                putStringArrayListExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
+                    arrayListOf("en-IN", "ta-IN")
+                )
+            } else {
+                val preferredTag = if (Locale.getDefault().language == "ta") "ta-IN" else "en-IN"
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, preferredTag)
+            }
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Hello JARVIS")
@@ -360,6 +369,7 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         if (!ttsReady || engine == null) return
 
         updateStatus("JARVIS is speaking…")
+        configureSpeechLanguage(message)
         val utteranceId = "tsjarvis-${++utteranceSequence}"
         if (onDone != null) speechCallbacks[utteranceId] = onDone
 
@@ -373,6 +383,19 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun configureSpeechLanguage(message: String) {
+        val engine = tts ?: return
+        val replyLocale = if (containsTamilScript(message)) Locale("ta", "IN") else Locale("en", "IN")
+        val languageStatus = engine.setLanguage(replyLocale)
+        if (languageStatus < TextToSpeech.LANG_AVAILABLE) {
+            val fallback = if (replyLocale.language == "en") Locale.US else Locale.getDefault()
+            engine.setLanguage(fallback)
+        }
+    }
+
+    private fun containsTamilScript(text: String): Boolean =
+        Regex("[\\u0B80-\\u0BFF]").containsMatchIn(text)
+
     private fun finishSpeech(utteranceId: String?) {
         if (utteranceId == null) return
         speechWatchdogs.remove(utteranceId)?.let { mainHandler.removeCallbacks(it) }
@@ -383,14 +406,8 @@ class WakeWordService : Service(), TextToSpeech.OnInitListener {
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             ttsReady = true
-            val languageResult = tts?.setLanguage(Locale("ta", "IN")) ?: TextToSpeech.ERROR
-            if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
-                languageResult == TextToSpeech.LANG_NOT_SUPPORTED ||
-                languageResult == TextToSpeech.ERROR
-            ) {
-                // Keep the service alive; the device may still have a usable default voice.
-                tts?.setLanguage(Locale.getDefault())
-            }
+            // Each response selects Tamil or English immediately before it is spoken.
+            tts?.language = Locale.getDefault()
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) = Unit
 
