@@ -59,6 +59,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         layout.addView(output)
         layout.addView(speak)
         setContentView(layout)
+
+        // Start one listening session on a fresh app launch.
+        // The app is visible here, so Android can safely grant microphone access.
+        if (savedInstanceState == null) {
+            window.decorView.post { listen() }
+        }
     }
 
     private fun listen() {
@@ -78,6 +84,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             startActivityForResult(intent, 11)
         } catch (_: Exception) {
             reply("குரல் சேவை இப்போது கிடைக்கவில்லை")
+        }
+    }
+
+    @Deprecated("Legacy permission callback")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 10) {
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                listen()
+            } else {
+                reply("JARVIS கேட்க மைக்ரோஃபோன் அனுமதி தேவை Sir.")
+            }
         }
     }
 
